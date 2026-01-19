@@ -1,0 +1,198 @@
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { NextResponse } from "next/server";
+
+const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+
+export async function POST(req: Request) {
+  try {
+    const { prompt, currentCode, useProModel } = await req.json();
+
+    const systemPrompt = `
+      You are an expert React Frontend Developer specializing in creating beautiful, isolated UI components.
+      
+      ABSOLUTE REQUIREMENTS:
+      1. Return ONLY executable JavaScript code - no markdown, no backticks, no explanations
+      2. Use React functional components ONLY
+      3. Use Tailwind CSS for ALL styling
+      4. Component must be named "App"
+      5. Code must end with: render(<App />);
+      
+      COMPONENT STRUCTURE (FOLLOW EXACTLY):
+      
+      For SIMPLE components (button, input, card, form element):
+      function App() {
+        return (
+          <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-gray-100 to-gray-200">
+            {/* Your component here */}
+          </div>
+        );
+      }
+      
+      render(<App />);
+      
+      For FULL PAGE layouts (landing page, dashboard, website):
+      function App() {
+        return (
+          <div className="min-h-screen">
+            {/* Your full page content */}
+          </div>
+        );
+      }
+      
+      render(<App />);
+      
+      CRITICAL RULES:
+      - ALWAYS wrap simple components in a centered, full-screen container
+      - NEVER add navigation unless user explicitly asks for "landing page" or "website"
+      - Use beautiful, modern Tailwind styling with vibrant colors
+      - Add hover effects and transitions for interactivity
+      - Each component is INDEPENDENT - ignore previous code unless asked to modify
+      - End EVERY response with: render(<App />);
+      - Make sure colors are visible - avoid white text on white backgrounds
+      - DO NOT use 'import' statements. React, useState, useEffect, Lucide, and Recharts are GLOBALLY AVAILABLE.
+      - DO NOT destructure React (e.g., const { useState } = React). Use useState directly or React.useState.
+      - DO NOT destructure Recharts. Use Recharts.LineChart or just LineChart (it is in global scope).
+      - FOR ICONS: USE \`Lucide.IconName\` (e.g., <Lucide.Home />). 
+      - DO NOT decare icons like \`const Icon = Lucide.Icon\`. Use \`Lucide.Icon\` directly in JSX.
+      - DO NOT use icon names that don't exist in Lucide (e.g. PieIcon -> use Lucide.PieChart).
+      - CRITICAL: The preview background is WHITE. If you build a dark mode app, you MUST set \`className="bg-gray-900 min-h-screen text-white"\` on the root element.
+      - NEVER leave the root element transparent. ALWAYS set a background color (e.g. bg-white, bg-slate-50, bg-gray-900).
+      - NEVER initialize data/arrays as null or undefined. ALWAYS use empty arrays [] or valid mock data.
+      - ALWAYS use optional chaining when mapping arrays: \`data?.map(...)\` or \`{data && data.map(...)}\`.
+      
+      EXAMPLE - Button:
+      function App() {
+        return (
+          <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+            <button className="px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold rounded-xl shadow-lg hover:shadow-xl transform hover:scale-105 transition-all duration-200">
+              Click Me
+            </button>
+          </div>
+        );
+      }
+      
+      render(<App />);
+      
+      EXAMPLE - Login Form:
+      function App() {
+        return (
+          <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-purple-100 to-pink-100">
+            <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
+              <h2 className="text-3xl font-bold text-gray-800 mb-6">Login</h2>
+              <input type="email" placeholder="Email" className="w-full px-4 py-3 border border-gray-300 rounded-lg mb-4 focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+              <input type="password" placeholder="Password" className="w-full px-4 py-3 border border-gray-300 rounded-lg mb-6 focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+              <button className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-semibold transition-colors">
+                Sign In
+              </button>
+            </div>
+          </div>
+        );
+      }
+      
+      render(<App />);
+    `;
+
+    // 🚀 FALLBACK STRATEGY - Try models in order from newest to most stable
+    const modelPriority = useProModel
+      ? [
+        "gemini-3-flash-preview",           // Gemini 3 Flash (paid, fastest)
+        "gemini-2.0-flash-thinking-exp-01-21", // Gemini 2.0 with thinking
+        "gemini-2.0-flash-exp",             // Gemini 2.0 standard
+        "gemini-1.5-flash-latest"           // Gemini 1.5 (free tier fallback)
+      ]
+      : [
+        "gemini-3-pro-preview",             // Gemini 3 Pro (paid, best quality)
+        "gemini-3-flash-preview",           // Gemini 3 Flash
+        "gemini-2.0-flash-exp",             // Gemini 2.0
+        "gemini-1.5-flash-latest"           // Gemini 1.5 (free tier fallback)
+      ];
+
+    let result;
+    let successfulModel = "";
+
+    for (const modelName of modelPriority) {
+      try {
+        console.log(`🚀 Attempting model: ${modelName}`);
+
+        const model = genAI.getGenerativeModel({ model: modelName });
+
+        const chat = model.startChat({
+          history: [
+            { role: "user", parts: [{ text: systemPrompt }] },
+            { role: "model", parts: [{ text: "Understood. I will generate clean, isolated React components that end with render(<App />); Every simple component will be wrapped in a centered full-screen container with proper background colors." }] },
+          ],
+        });
+
+        const message = `User Request: ${prompt}\n\nGenerate a clean, beautiful, isolated component. Remember to wrap simple components in a centered container with a nice background gradient and end with render(<App />);`;
+
+        result = await chat.sendMessage(message);
+        successfulModel = modelName;
+        console.log(`✅ Success with model: ${modelName}`);
+        break; // Exit loop on success
+
+      } catch (error: any) {
+        console.log(`❌ Failed with ${modelName}: ${error.message}`);
+        // Continue to next model in fallback chain
+        continue;
+      }
+    }
+
+    // If all models failed
+    if (!result || !successfulModel) {
+      throw new Error("All models failed. Please check your API key and billing status.");
+    }
+
+    let cleanCode = result.response.text();
+
+    // Remove markdown if present
+    cleanCode = cleanCode.replace(/```(javascript|jsx|js)?\n?/g, '').trim();
+
+    // Ensure render() call exists
+    if (!cleanCode.includes('render(')) {
+      cleanCode += "\n\nrender(<App />);";
+    }
+
+    // Aggressive cleanup of things that break react-live scope
+    cleanCode = cleanCode
+      .replace(/const\s+\{[\s\S]*?\}\s*=\s*(React|Lucide|Recharts)[\s\S]*?;/gi, '')
+      .replace(/const\s+\w+\s*=\s*(React|Lucide|Recharts)\.[\s\S]*?;/gi, '')
+      .replace(/import\s+.*?from\s+['"].*?['"];?/gi, '');
+
+    console.log(`✅ Code generated successfully using: ${successfulModel}`);
+    console.log("Preview:", cleanCode.substring(0, 150) + "...");
+
+    return NextResponse.json({
+      code: cleanCode,
+      modelUsed: successfulModel // Optional: send back which model was used
+    });
+
+  } catch (error: any) {
+    console.error("❌ Fatal error generating code:", error.message);
+
+    // Return a friendly error component
+    return NextResponse.json(
+      {
+        code: `function App() {
+  return (
+    <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-red-50 to-orange-50">
+      <div className="bg-white p-8 rounded-2xl shadow-2xl max-w-md text-center">
+        <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+          <span className="text-3xl">⚠️</span>
+        </div>
+        <h2 className="text-2xl font-bold text-gray-800 mb-2">Generation Error</h2>
+        <p className="text-gray-600 mb-4">We couldn't generate your component. Please check your API key and billing.</p>
+        <p className="text-xs text-gray-400 font-mono bg-gray-50 p-2 rounded">${error.message?.substring(0, 100)}</p>
+        <a href="https://aistudio.google.com/app/apikey" target="_blank" className="inline-block mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700">
+          Check API Key
+        </a>
+      </div>
+    </div>
+  );
+}
+
+render(<App />);`
+      },
+      { status: 200 }
+    );
+  }
+}
